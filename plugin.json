@@ -1,0 +1,5 @@
+{
+  "name": "agent-gates",
+  "version": "1.0.0",
+  "description": "Deterministic engineering gates and drift-resistant multi-agent workflow bundle: focus-loop (outer dispatch/verify/audit loop) + gate-audit, ast-guard, and property-mutation-test (inner L0-L6 gates)."
+}
