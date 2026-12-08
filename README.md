@@ -29,9 +29,16 @@
 .\install.ps1
 ```
 
-會把 `skills/*` 同步到：
+預設用 junction（目錄連結，不需要系統管理員權限）把 `skills/*` 掛到下面兩個地方，之後 `git pull` 一次，所有代理就都用到新版：
 * `~/.agents/skills/`（Antigravity、Devin、Codex 等標準探索路徑）
 * `~/.claude/skills/`（Claude Code）
+
+```powershell
+.\install.ps1 -Copy                               # 改成複製檔案（環境不能跟隨連結時）
+.\install.ps1 -Targets "$HOME\.claude\skills"     # 只裝到指定位置（多個用逗號；用 powershell -File 呼叫時改用分號 "a;b"）
+```
+
+`focus-loop` 的 CLI 需要 Python 3.7+，只用標準函式庫，不用另外安裝套件。
 
 ### 與上游生態搭配
 * **第一段規格閘道**：搭配 `specframe`（`invariants.md`、`check --code --fail-on-unverifiable`、`contract`）自動完成 `INV-` 編號回聲與棘輪回流。

@@ -9,6 +9,8 @@ description: 防漂移的多代理作業流程:工作憑契約進入系統、驗
 
 工具在 `scripts/focus-loop.py`(相對本檔案),契約模板在 `templates/contract.md`。store 解析:`--store` > `FOCUS_LOOP_HOME` > 往上找 `.focus-loop/` > `~/.focus-loop`。每個專案跑一次 `python scripts/focus-loop.py init`,指標就跨專案隔離。
 
+需要 Python 3.7+,只用標準函式庫。Windows 上 `python` 可能不在 PATH,或叫到 Microsoft Store 的空殼(什麼都不做),這時改用 `py -3` 或 Python 執行檔的完整路徑。
+
 ## 承重原則(其餘都是推論)
 
 1. **沒有可執行驗收條件的工作,不准進入系統。**意圖和執行之間必須有一道「可執行化」的翻譯,這道翻譯的品質決定下游一切。
@@ -26,7 +28,7 @@ description: 防漂移的多代理作業流程:工作憑契約進入系統、驗
 | `quick` | low 風險委派(可逆、小範圍、內部) | 一個指令,目標+驗收指令 |
 | 完整契約 | medium/high | 模板五區段,人審驗收條件 |
 
-quick:`python scripts/focus-loop.py quick "一句話目標" --cmd "驗收指令" [--cmd ...]` 自動生成契約、驗結構。low 風險契約只強制「目標+驗收指令」兩區段,非目標與證據要求降為建議——但注意省的是書寫成本,不是判斷;驗收指令永遠不能省。
+quick:`python scripts/focus-loop.py quick "一句話目標" --cmd "驗收指令" [--cmd ...] [--shell bash]` 自動生成契約、驗結構。low 風險契約只強制「目標+驗收指令」兩區段,非目標與證據要求降為建議——但注意省的是書寫成本,不是判斷;驗收指令永遠不能省。
 
 ## 四個操作時刻
 
@@ -65,7 +67,7 @@ quick:`python scripts/focus-loop.py quick "一句話目標" --cmd "驗收指令"
 - **從使用者的角度驗,不從實作的角度驗。**「curl 回 200 且內容含 X」是條件;「測試有跑」不是。
 - **每條指令失敗時,要能明確指出什麼壞了。**指不出來的就是廢話條件,最常見的是「測試要過」——測試本身可能是空殼。
 - **無法機械化的部分不准假裝能驗。**視覺、手感轉成 artifact(截圖、錄屏、操作路徑)寫進證據要求,由人眼看。
-- **驗收指令寫給「驗證會在哪台機器跑」的那個 shell。**Windows cmd 和 Linux sh 不相通,跨機器派工時契約要標明。
+- **契約寫明 `shell:`。**不寫就用系統預設 shell:Windows 是 cmd.exe,bash 語法(`VAR=x cmd`、`<<<`、`[ ]`)會直接失敗,其他系統是 /bin/sh。跨機器或用 bash 語法就寫 `shell: bash`;Windows 上會自動用 Git for Windows 內附的 bash,不會叫到 System32 那個 WSL bash(它跑在另一個作業系統裡)。verify 會把實際用的 shell 記進證據。
 - **快照類檢查搭配 agent 有反效果**:agent 會用更新快照來「修好」測試。快照 baseline 的變更要人審。
 
 ## 風險分級(驗證深度 ∝ 爆炸半徑 × 不可逆性 × 新穎度)

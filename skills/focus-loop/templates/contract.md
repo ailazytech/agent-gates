@@ -8,6 +8,9 @@ risk: medium
 cwd: .
 # timeout:每條驗收指令的秒數上限
 timeout: 120
+# shell:驗收指令用哪個 shell 跑。bash/sh/cmd/powershell/pwsh,或 POSIX shell 執行檔的絕對路徑。
+# 不寫 = 系統預設(Windows 是 cmd.exe,其他是 /bin/sh)。Windows 上的 bash 會用 Git for Windows 內附的,不會叫到 WSL。
+shell: bash
 ---
 
 # 目標
@@ -24,7 +27,7 @@ timeout: 120
 - 從使用者的角度驗,不從實作的角度驗:「curl 回 200 且內容含 X」好過「測試有跑」
 - 每條失敗時能明確指出什麼壞了;「測試要過」「功能正常」是廢話,不是條件
 - 涵蓋這次改動的關鍵行為,不多不少
-- 指令寫給「驗證會在哪台機器跑」的那個 shell(Windows cmd / Linux sh 不相通)
+- 指令語法要跟 frontmatter 的 `shell` 一致(`VAR=x cmd`、`<<<`、`[ ]` 是 bash 語法,cmd.exe 跑會直接失敗)
 
 - `echo replace-me-with-real-check`
 

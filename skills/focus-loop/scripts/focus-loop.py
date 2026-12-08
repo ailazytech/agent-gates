@@ -8,7 +8,9 @@ check --dispatch、verify、accept 都會自動記事件,不靠紀律手動補�
 
 store 解析順序:--store > FOCUS_LOOP_HOME > 從錨點往上找 .focus-loop/
 (契約類指令的錨點是契約檔目錄,其餘是 cwd) > ~/.focus-loop。
-契約格式見 templates/contract.md。純 stdlib,無第三方依賴。
+驗收指令用契約 frontmatter 的 `shell` 跑(bash/sh/cmd/powershell/pwsh 或絕對路徑);
+不寫就用系統預設 shell(Windows 是 cmd.exe,其他是 /bin/sh)。
+契約格式見 templates/contract.md。純 stdlib,無第三方依賴,Python 3.7+。
 """
 import argparse
 import hashlib
@@ -16,6 +18,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -30,6 +33,71 @@ CMD_RE = re.compile(r"^[-*]\s+`(.+?)`\s*$")
 PLACEHOLDER_IDS = {"YYYY-MM-DD-short-slug"}
 PLACEHOLDER_CMD_MARKERS = ("replace-me-with-real-check",)
 STORE_DIRNAME = ".focus-loop"
+SHELL_NAMES = ("bash", "sh", "cmd", "powershell", "pwsh")
+# Windows 上這些目錄裡的 bash.exe 是 WSL 啟動器,指令會跑進另一個作業系統,不能拿來驗收
+WSL_LAUNCHER_DIRS = ("system32", "sysnative", "windowsapps")
+
+
+class ShellError(Exception):
+    """unknown=True 代表契約寫錯(不認得的 shell);False 代表只是這台機器沒有。"""
+
+    def __init__(self, msg, unknown=False):
+        super().__init__(msg)
+        self.unknown = unknown
+
+
+def find_git_for_windows_shell(name):
+    """Windows:從 git.exe 的位置推回 Git for Windows 內附的 bin/bash.exe 或 bin/sh.exe。
+    bin/ 底下的是包裝程式,會先把 /usr/bin、/mingw64/bin 加進 PATH,grep、sed 等指令才找得到。"""
+    git = shutil.which("git")
+    if not git:
+        return None
+    git_dir = Path(git).resolve().parent  # .../Git/cmd 或 .../Git/mingw64/bin
+    for root in (git_dir.parent, git_dir.parent.parent):
+        candidate = root / "bin" / f"{name}.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def resolve_shell(spec):
+    """把契約的 shell 欄位解析成 (argv 前綴, 顯示名稱)。argv 前綴是 None 代表用系統預設 shell。"""
+    if not spec:
+        return None, "系統預設(Windows 是 cmd.exe,其他是 /bin/sh)"
+    name = spec.strip()
+    low = name.lower()
+    if low == "cmd":
+        if os.name != "nt":
+            raise ShellError("shell: cmd 只能在 Windows 上用")
+        return None, "cmd.exe"
+    if low in ("bash", "sh"):
+        exe = None
+        if os.name == "nt":
+            exe = find_git_for_windows_shell(low)
+            if not exe:
+                found = shutil.which(low)
+                if found and Path(found).parent.name.lower() not in WSL_LAUNCHER_DIRS:
+                    exe = found
+        else:
+            exe = shutil.which(low)
+        if not exe:
+            hint = "(Windows 需要 Git for Windows;System32 的 WSL bash 不算)" if os.name == "nt" else ""
+            raise ShellError(f"這台機器找不到 {low}{hint}")
+        return [exe, "-c"], exe
+    if low in ("powershell", "pwsh"):
+        exe = shutil.which(low)
+        if not exe:
+            raise ShellError(f"這台機器找不到 {low}")
+        return [exe, "-NoProfile", "-NonInteractive", "-Command"], exe
+    path = Path(name).expanduser()
+    if path.is_absolute():
+        if not path.is_file():
+            raise ShellError(f"找不到 shell 執行檔 {path}")
+        return [str(path), "-c"], str(path)
+    raise ShellError(
+        f"不認得的 shell `{name}`(可用 {'/'.join(SHELL_NAMES)},或 POSIX shell 執行檔的絕對路徑)",
+        unknown=True,
+    )
 
 
 def file_sha256(path):
@@ -163,6 +231,15 @@ def validate_contract(c):
         for cmd in c["commands"]:
             if any(marker in cmd for marker in PLACEHOLDER_CMD_MARKERS):
                 errors.append(f"`# 驗收指令` 包含未替換的模板佔位指令:`{cmd}`")
+    if fm.get("shell"):
+        try:
+            resolve_shell(fm["shell"])
+        except ShellError as e:
+            # 不認得的名字是契約錯;只是這台沒有,驗證可能在別台跑,所以只警告
+            (errors if e.unknown else warnings).append(f"shell:{e}")
+    else:
+        warnings.append("沒寫 `shell`:驗收指令會用系統預設 shell(Windows 是 cmd.exe,其他是 /bin/sh);"
+                        "用到 bash 語法或跨機器驗收時寫 `shell: bash`")
     return errors, warnings
 
 
@@ -203,7 +280,7 @@ id: {item_id}
 risk: {risk}
 cwd: {cwd}
 timeout: {timeout}
----
+{shell_line}---
 
 # 目標
 {goal}
@@ -220,6 +297,7 @@ def cmd_quick(args):
     content = QUICK_TEMPLATE.format(
         item_id=item_id, risk=args.risk, cwd=args.cwd,
         timeout=args.timeout, goal=args.goal, cmd_lines=cmd_lines,
+        shell_line=f"shell: {args.shell}\n" if args.shell else "",
     )
     store = resolve_store(args)
     cdir = store / "contracts"
@@ -266,6 +344,11 @@ def cmd_verify(args):
     contract_path = Path(args.contract).resolve()
     cwd = contract_cwd(fm, contract_path)
     timeout = int(fm.get("timeout") or args.timeout)
+    try:
+        shell_prefix, shell_desc = resolve_shell(fm.get("shell"))
+    except ShellError as e:
+        print(f"FAIL {e}(沒有執行任何驗收指令)")
+        return 1
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     store = resolve_store(args, anchor=args.contract)
     evdir = store / "evidence" / item / stamp
@@ -280,17 +363,21 @@ def cmd_verify(args):
     if contract_modified:
         print(f"[WARN] 契約 `{item}` 與派工時指紋不符(派工 {dispatched_sha[:12]} vs 現在 {current_sha[:12]}),請確認驗收條件未被執行者竄改!")
 
+    print(f"shell: {shell_desc}")
     results = []
     for i, cmd in enumerate(c["commands"], 1):
         print(f"[{i}/{len(c['commands'])}] {cmd}")
         try:
             proc = subprocess.run(
-                cmd, shell=True, cwd=cwd, timeout=timeout,
+                cmd if shell_prefix is None else shell_prefix + [cmd],
+                shell=shell_prefix is None, cwd=cwd, timeout=timeout,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             out, err, code = proc.stdout, proc.stderr, proc.returncode
         except subprocess.TimeoutExpired as e:
             out, err, code = e.stdout or b"", (e.stderr or b"") + b"\n[TIMEOUT]", 124
+        except OSError as e:
+            out, err, code = b"", f"[無法啟動 shell] {e}".encode("utf-8"), 127
         (evdir / f"cmd-{i}.out").write_bytes(out or b"")
         (evdir / f"cmd-{i}.err").write_bytes(err or b"")
         ok = code == 0
@@ -305,6 +392,7 @@ def cmd_verify(args):
         "item": item, "pass": passed, "risk": fm.get("risk"),
         "ts": now_iso(), "results": results,
         "contract": str(contract_path),
+        "shell": shell_desc,
         "sha256": current_sha,
         "contract_modified": contract_modified,
     }
@@ -313,6 +401,7 @@ def cmd_verify(args):
         "type": "verified", "item": item, "pass": passed,
         "commands_run": len(results), "commands_total": len(c["commands"]),
         "evidence": str(evdir),
+        "shell": shell_desc,
         "sha256": current_sha,
         "contract_modified": contract_modified,
     })
@@ -504,6 +593,7 @@ def main():
     p.add_argument("goal", help="一句話目標")
     p.add_argument("--cmd", action="append", required=True, help="驗收指令,可重複")
     p.add_argument("--cwd", default=".", help="驗收指令的工作目錄(相對契約檔)")
+    p.add_argument("--shell", help="驗收指令用的 shell:bash/sh/cmd/powershell/pwsh 或絕對路徑(預設:系統預設 shell)")
     p.add_argument("--risk", default="low", choices=RISK_LEVELS)
     p.add_argument("--timeout", default="120")
     p.add_argument("--id", help="自訂 item id(預設自動生成)")
